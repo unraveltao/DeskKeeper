@@ -75,9 +75,18 @@ def main() -> None:
         encoding="ascii",
     )
     out_a = OUT_DIR / "libwinsqlite3.a"
+    dlltool = find_dlltool()
+    assembler = dlltool.with_name("as.exe")
+    if not assembler.is_file():
+        raise SystemExit("as.exe not found beside rustup dlltool.exe")
+    # dlltool spawns GNU as; explicit sibling, not a runner PATH guess.
+    env = os.environ.copy()
+    env["PATH"] = str(assembler.parent) + os.pathsep + env.get("PATH", "")
     subprocess.run(
         [
-            str(find_dlltool()),
+            str(dlltool),
+            "--as",
+            str(assembler),
             "-m",
             "i386:x86-64",
             "-d",
@@ -88,6 +97,7 @@ def main() -> None:
             str(out_a),
         ],
         check=True,
+        env=env,
     )
     # libsqlite3-sys passes -lsqlite3 on non-bundled Windows GNU builds; the
     # import archive's internal DLL descriptor still names winsqlite3.dll.

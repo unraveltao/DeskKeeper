@@ -28,3 +28,6 @@ jobs:
           cargo build --locked --release
           .\target\release\dk.exe --version
           .\target\release\dk.exe --help
+      - name: Synthetic volume observation tests
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\Test-VolumeScripts.ps1 -ExePath .\target\release\dk.exe

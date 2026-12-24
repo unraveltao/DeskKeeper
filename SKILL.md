@@ -1,6 +1,6 @@
 ---
 name: deskkeeper
-description: Windows 本地资产管理与受控迁移 CLI（DeskKeeper / dk.exe）。用于渐进登记软件、项目、运行时、模型、配置等资产，按兼容格式导入导出管理台账，区分 AI 报告与实测证据层级，并以“默认只出计划、非空 scope 约束、显式用户授权引用 + 计划确认分离、SHA-256 校验、可逆备份与人工恢复”完成安全迁移。不内置 AI、不做 GUI/MCP/服务、不覆盖原件、不自动 finalize 备份、不改写 E:\00_Management。
+description: Windows 本地资产管理与受控迁移 CLI（DeskKeeper / dk.exe）。用于渐进登记软件、项目、运行时、模型、配置等资产，按兼容格式导入导出管理台账，区分 AI 报告与实测证据层级，并以“默认只出计划、非空 scope 约束、显式用户授权引用 + 计划确认分离、SHA-256 校验、可逆备份与人工恢复”完成安全迁移。不内置 AI、不做 GUI/MCP/服务、不覆盖原件、不自动 finalize 备份、不改写用户的原始管理目录。
 ---
 
 # DeskKeeper Skill（AI Agent 调用指南）
@@ -22,7 +22,7 @@ description: Windows 本地资产管理与受控迁移 CLI（DeskKeeper / dk.exe
 
 ## AI 调用安全准则（必读）
 
-1. **绝不修改 `E:\00_Management`**：DK 的 `import` 是只读的；`export --out` 指向受保护管理目录或源台账会被拒绝（退出码 5）。禁止用 shell 重定向 `>` 覆盖原台账。用户未明确要求时，测试请只用合成副本 fixture。
+1. **绝不修改原始管理目录中的既有管理文件（当前兼容内置保护路径为 `E:\00_Management`）**：DK 的 `import` 是只读的；`export --out` 指向受保护管理目录或源台账会被拒绝（退出码 5）。禁止用 shell 重定向 `>` 覆盖原台账。用户未明确要求时，测试请只用合成副本 fixture。
 2. **`move` 永远只生成计划，且需要有效 scope**：`--scope`（可多次指定）或 `config.toml` 的 `allowed_roots` 必须非空，否则迁移写入操作一律拒绝（退出码 5，`missing_effective_scope`）。`--scope` 范围根本身不能是重解析点。向用户汇报计划（`plan_id`、源、目标、范围），**未经用户本轮明确授权绝不执行 `apply`**。
 3. **确认参数不能代替用户授权**：
    - `apply` 必须同时传 `--plan <id>`、`--confirm <同一个 id>` 和 **`--authorize "<用户明确授权依据引用>"`**（如用户审批消息 ID / 本轮任务引用，如 `"user approved the exact migration plan in their current conversation"`）。
@@ -74,7 +74,35 @@ $planId = $plan.data.plan_id
 & $dk --db $db --json recover --plan $planId --confirm $planId --authorize "user-recovery-ref-here"
 ```
 
+## 盘符登记与只读卷观测（可移植部署入口）
+
+`scripts\` 提供 PowerShell 5.1+ 脚本（不新增服务/GUI/计划任务），安装路径、数据库路径与盘符均由参数传入：
+
+```powershell
+$dk = "<本机 dk.exe 绝对路径>"
+$db = "<本机唯一生产库 deskkeeper.sqlite3 绝对路径>"
+
+# 默认只读发现固定卷（不登记任何资产）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Register-DkVolume.ps1 -ExePath $dk -DbPath $db -ListOnly
+
+# 仅在用户明确选择盘符后登记/观测（示例，不硬编码盘符）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Register-DkVolume.ps1 -ExePath $dk -DbPath $db -DriveLetters C,E
+
+# 每日只读观测 + audit：每次写一份新的本地 JSON 报告，不覆盖旧报告
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Invoke-DkDailyObservation.ps1 -ExePath $dk -DbPath $db
+```
+
+- 卷资产以本地 `device_id` + 加盐卷键（`lvol-...`）为身份，**不以盘符为身份**；同一卷重复登记 0 新增、换盘符保留资产 ID、不同卷不会合并；脚本不输出原始卷序列号。
+- 每次观测追加 `volume_observed` 历史事件，只有元数据变化才更新资产备注；换盘符记录 `volume_drive_letter_changed`；盘符离线记录 `volume_offline_observed`，不创建占位资产、不自动清理。
+- 仅读取固定卷元数据（类型、文件系统、总量、剩余量、就绪、时间戳）；**不全盘递归扫描、不计算卷根哈希、不读取用户私人文件正文**。
+- **不修改 `config.toml` / `allowed_roots`**：不会把 C/E 等盘根自动加入可迁移范围；卷根仍禁止作为迁移写入目标。
+- 不执行 `move/apply/recover/verify --finalize`、不删除/移动文件、不改写原 `registry.json` / `policy.yaml` / `migration-log.md`；每日脚本不联网、不发消息、不创建计划任务。
+- 下载/安装/迁移**实际完成后**再按需登记真实资产；不拦截下载，不擅自启动全盘扫描。
+
 ## 按需加载参考文档
 
 - 完整命令参数、JSON 字段与退出码表：`references/commands.md`
 - 安全模型、迁移生命周期、中断现场恢复、证据层级与已知限制：`references/safety-and-migration.md`
+- 盘符登记、只读卷观测、每日审计脚本与部署/Agent 入口边界：`references/deployment-and-volume-observation.md`
+
+- 隐私和身份边界：脚本映射/观测摘要不输出原始卷序列号，但 DK 核心本地数据库及 CLI 资产 JSON/导出可能包含数值型卷序列号；禁止外传。每日观测只对重新核验通过的卷记录容量；不匹配/缺失身份仅报告诊断，不自动重登记。

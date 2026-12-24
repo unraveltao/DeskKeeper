@@ -4,8 +4,8 @@ Windows 本地资产管理与受控迁移 CLI，面向 AI Agent 调用，也可�
 
 - **可执行文件**：`target\release\dk.exe`（Windows x86_64 单文件可执行程序，约 5.2 MB）
 - **数据存储**：独立 SQLite 数据库（WAL 模式，`user_version=1` schema 迁移，`busy_timeout` + 事务重试与 `BEGIN IMMEDIATE` 并发保护）
-- **定位边界**：不做 GUI、MCP、服务器或后台常驻服务；不内置 AI；不自动卸载软件；不修改 PATH / 注册表 / 系统设置；不覆盖、不删除原件；不改写 `E:\00_Management` 下任何现有管理文件。
-- **验收状态**：公开源码预览版；开发方报告 78 条安全验收命令通过。公开前在隔离合成夹具独立复跑 26/26 项 Rust 测试（含 C/E 双卷与进程强杀）、fmt/check/clippy/release build 均通过。实际 CI、不同设备兼容性与真实软件迁移仍需独立核对。请先用隔离测试文件试用。
+- **定位边界**：不做 GUI、MCP、服务器或后台常驻服务；不内置 AI；不自动卸载软件；不修改 PATH / 注册表 / 系统设置；不覆盖、不删除原件；不改写用户选定管理目录中的任何现有管理文件。
+- **验收状态**：公开源码预览版；开发方报告 78 条安全验收命令通过。公开前在隔离合成夹具独立复跑 26/26 项 Rust 测试（含 C/E 双卷与进程强杀）、fmt/check/clippy/release build 均通过。另提供盘符登记/每日只读观测脚本，在合成卷夹具与隔离临时库上独立复跑 32 项断言通过（含盘符重用和身份缺失保护）。实际 CI、不同设备兼容性与真实软件迁移仍需独立核对。请先用隔离测试文件试用。
 
 ---
 
@@ -49,7 +49,7 @@ cargo build --release
 除 `dk init` 外，**所有命令在数据库未初始化或 schema 缺失时返回退出码 12，绝不自动创建数据库**。
 
 `dk init` 生成内容：
-- SQLite 数据库（WAL、外键、`user_version=1`）与内置保护规则（`C:\Windows`、`C:\Program Files`、`C:\Program Files (x86)`、`E:\00_Management`）；
+- SQLite 数据库（WAL、外键、`user_version=1`）与内置保护规则（`C:\Windows`、`C:\Program Files`、`C:\Program Files (x86)`、当前兼容内置保护路径 `E:\00_Management`）；
 - 同目录 `config.toml`（TOML 配置：`version`、`allowed_roots`、`built_in_protection`；可用 `--scope` 预写入允许迁移的范围根）；
 - `plans\` 目录（存放不可变计划 JSON 快照）。
 
@@ -95,7 +95,7 @@ cargo build --release
 - `dk import --registry <registry.json>`：兼容 `schema_version = "1.0"`、`assets[]`（`id, path, type, status, scope, evidence, original_path, migration_id, risk, prior_paths, recycle_entry` 等）。原始整条 JSON 存入 `extra_json.original_record`，原始状态字符串原样保留（兼容 `asset_statuses` 全部 8 个状态及其他非空字符串），历史路径写入 `locations`。导入前后对源文件计算 SHA-256 并断言相等，输出 `source_unchanged: true`。
 - `dk import --policy <policy.yaml>`：导入 `protected_paths`（含 `mode/risk/reason/recursive`）、`system_managed_roots` 为受保护规则，并将 `compatibility_junctions` 的联接路径注册为受保护规则（防止被当作普通目标覆盖）。只读解析，绝不回写 YAML。
 - `dk export --format registry-json`：输出与 `registry.json` schema 1.0 兼容的 JSON（含 `schema_version`、`volume_root`、`recorded_on`、`asset_statuses`、`assets[]`，每条含 `id/path/type/status/scope/evidence` 及 `dk_id/prior_paths/evidence_level/volume_serial` 等增强字段）。
-- **硬保护**：`export --out` 若指向 `E:\00_Management` 内任意路径或任何已导入源 `registry.json` 路径，直接拒绝并返回退出码 5（exit 5），不会写入任何字节。
+- **硬保护**：`export --out` 若指向当前内置保护目录 `E:\00_Management` 内任意路径或任何已导入源 `registry.json` 路径，直接拒绝并返回退出码 5（exit 5），不会写入任何字节。
 
 ---
 
@@ -237,7 +237,7 @@ python scripts/run_followup_acceptance.py
 ```
 
 测试边界（收尾更新后）：
-- **全部测试只使用合成 fixture 与隔离 SQLite**；不读取、不哈希、不覆盖、也不测试写入 `E:\00_Management` 下任何真实文件。原台账兼容性通过按其 schema 1.0 / `asset_statuses` 格式构造的批量合成副本测试。
+- **全部测试只使用合成 fixture 与隔离 SQLite**；不读取、不哈希、不覆盖、也不测试写入任何用户管理目录中的真实文件。原台账兼容性通过按其 schema 1.0 / `asset_statuses` 格式构造的批量合成副本测试。
 - 集成测试在项目 `.test-work\` 下创建临时目录并在结束自动删除；跨盘测试仅创建独立命名的 C: 用户临时目录与项目内 `.xdrive-test\` 子目录并在结束时清理。
 - 本地验收脚本生成运行证据（含本机路径，不纳入 Git）。完整跨卷实验要求项目位于 E:、用户临时目录位于 C:，且为不同实际卷；单卷主机不得声称已验证跨卷迁移。CI 显式排除两个双卷硬件依赖测试，保留其他回归。
 
@@ -250,3 +250,35 @@ python scripts/run_followup_acceptance.py
 - 核查的 4 个候选项目：FilePilot AI（MIT，Python/PySide6）、AppList（MIT，Python/PowerShell）、Ludusavi（MIT，Rust 游戏存档备份）、Snipe-IT（AGPL-3.0，PHP/Laravel）。**本项目未复制上述任何项目的源码**，仅借鉴了“先预览计划再执行、SHA-256 校验、明确授权边界”的设计思路，规避了 AGPL 传染性风险。
 - 直接依赖 `clap`、`rusqlite`、`serde`、`serde_json`、`serde_yaml`、`toml`、`sha2`、`thiserror`、`uuid`、`chrono`、`windows-sys` 及传递依赖共 114 个包，全部为 MIT / Apache-2.0 / BSD-2-Clause / Unlicense 等宽松许可证（`MIT OR Apache-2.0 OR LGPL-2.1-or-later` 三选一场景本项目选择 MIT/Apache-2.0 许可分支），无强制开源约束的 GPL/AGPL 代码。
 - SQLite 使用系统组件 `winsqlite3.dll`（不重新分发 SQLite 二进制）。
+
+---
+
+## 11. 盘符登记、只读卷观测与每日审计脚本（可移植部署）
+
+`scripts\` 下提供不新增服务/GUI/计划任务的 PowerShell 5.1+ 入口，安装路径、数据库路径与盘符全部由参数传入，复用现有 `dk add/list/record/history/audit`：
+
+```powershell
+# 1) 默认只读发现本机固定卷（不登记任何资产）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Register-DkVolume.ps1 `
+  -ExePath "<dk.exe 绝对路径>" -DbPath "<已有 deskkeeper.sqlite3>" -ListOnly
+
+# 2) 显式选择盘符后登记/观测（示例盘符仅作参数示意，不硬编码）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Register-DkVolume.ps1 `
+  -ExePath "<dk.exe 绝对路径>" -DbPath "<已有 deskkeeper.sqlite3>" -DriveLetters C,E
+
+# 3) 每次生成一份新的本地只读观测 + audit JSON 报告（不覆盖旧报告）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Invoke-DkDailyObservation.ps1 `
+  -ExePath "<dk.exe 绝对路径>" -DbPath "<已有 deskkeeper.sqlite3>"
+
+# 4) 合成卷身份/盘符自动化测试（临时目录 + 隔离 SQLite，结束自动清理）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\Test-VolumeScripts.ps1
+```
+
+要点：
+- **身份不依赖盘符**：每份库在本地生成随机 `device_id`，卷标识为加盐 SHA-256 本地键（`lvol-...`）；同一卷重复登记 0 新增，换盘符保留同一资产 ID，不同物理卷挂到同一盘符不会合并；脚本不向外输出原始卷序列号。
+- **观测是历史事件**：每次追加 `volume_observed` 记录；只有容量/文件系统等元数据变化时才更新资产备注；换盘符追加 `volume_drive_letter_changed`；选中盘符离线时对已有映射追加 `volume_offline_observed`（不创建占位资产、不自动清理）。
+- **只读边界**：只读取固定卷元数据（类型、文件系统、总量、剩余量、就绪、时间戳），不递归扫描目录、不对卷根计算哈希；不修改 `config.toml` / `allowed_roots`（不会把盘根自动加入可迁移范围）；不执行 `move/apply/recover/finalize`、不删除或移动文件、不改写 `registry.json` / `policy.yaml` / `migration-log.md`。
+- 每日脚本只写本地新报告文件，不联网、不发消息、不创建计划任务；定时与监控由用户自行安排。
+- 详细参数、隐私说明、Agent 入口边界与限制见 `references/deployment-and-volume-observation.md`。
+
+- 隐私和身份边界：PowerShell 映射与观测摘要不输出原始卷序列号；DK 核心仍将数值型卷序列号保存在本地 SQLite，并可能出现在 CLI 资产 JSON/导出中，禁止外传这些本地数据。每日观测重新核对卷身份，不匹配或缺失序列号只报告诊断，不关联旧资产、不记录容量、不自动重新登记。显式登记同样拒绝猜测缺失的卷身份。

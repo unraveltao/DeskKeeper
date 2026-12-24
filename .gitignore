@@ -5,6 +5,7 @@
 /artifacts/
 /vendor/sqlite-lib/
 /ACCEPTANCE*.md
+/DEPLOYMENT_FOLLOWUP.md
 /TASK.md
 /GOAL.md
 /docs/E2E_RESULTS.md
