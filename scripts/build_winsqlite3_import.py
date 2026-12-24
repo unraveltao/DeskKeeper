@@ -11,8 +11,10 @@ Re-run only if vendor/sqlite-lib/libwinsqlite3.a needs regeneration.
 from __future__ import annotations
 
 import os
+import shutil
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,17 +55,77 @@ def read_exports(data: bytes) -> list[str]:
     return sorted(names)
 
 
-def find_dlltool() -> Path:
+def rust_tool_bin() -> Path:
     rustup_home = Path(os.environ.get("RUSTUP_HOME", Path.home() / ".rustup"))
-    for candidate in sorted(
-        rustup_home.glob(
-            "toolchains/stable-x86_64-pc-windows-gnu/lib/rustlib/"
-            "x86_64-pc-windows-gnu/bin/self-contained/dlltool.exe"
-        )
-    ):
-        return candidate
-    raise SystemExit("dlltool.exe not found under rustup self-contained toolchain")
+    return (
+        rustup_home / "toolchains" / "stable-x86_64-pc-windows-gnu"
+        / "lib" / "rustlib" / "x86_64-pc-windows-gnu" / "bin"
+    )
 
+
+def generator_commands(
+    tool_bin: Path, def_path: Path, out_a: Path
+) -> list[tuple[str, list[str], dict[str, str]]]:
+    commands = []
+    env = os.environ.copy()
+
+    # Rust ships LLD with this target. COFF /lib emits a compatible import
+    # archive directly, without launching GNU as (which may not be installed).
+    lld = tool_bin / "rust-lld.exe"
+    if lld.is_file():
+        commands.append(("rust-lld", [
+            str(lld), "-flavor", "link", "/lib", "/machine:x64",
+            f"/def:{def_path}", f"/out:{out_a}",
+        ], env))
+
+    # Hosted Windows environments commonly provide standalone LLVM.
+    llvm = shutil.which("llvm-dlltool.exe")
+    if not llvm:
+        installed = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM" / "bin" / "llvm-dlltool.exe"
+        if installed.is_file():
+            llvm = str(installed)
+    if llvm:
+        commands.append(("llvm-dlltool", [
+            llvm, "-m", "i386:x86-64", "-d", str(def_path),
+            "-D", "winsqlite3.dll", "-l", str(out_a),
+        ], env))
+
+    # Retain the historical GNU route where rustup supplies a matched pair.
+    dlltool = tool_bin / "self-contained" / "dlltool.exe"
+    assembler = dlltool.with_name("as.exe")
+    if dlltool.is_file() and assembler.is_file():
+        gnu_env = env.copy()
+        gnu_env["PATH"] = str(assembler.parent) + os.pathsep + env.get("PATH", "")
+        commands.append(("gnu-dlltool", [
+            str(dlltool), "--as", str(assembler), "-m", "i386:x86-64",
+            "-d", str(def_path), "-D", "winsqlite3.dll", "-l", str(out_a),
+        ], gnu_env))
+    return commands
+
+
+def generate_import_library(def_path: Path, out_a: Path) -> str:
+    # Never mistake an old/partial destination for successful generation.
+    # Use a disposable staging archive, replace destination only after success.
+    errors = []
+    with tempfile.TemporaryDirectory(prefix="winsqlite3-", dir=out_a.parent) as tmp:
+        staging = Path(tmp) / out_a.name
+        for name, command, env in generator_commands(rust_tool_bin(), def_path, staging):
+            staging.unlink(missing_ok=True)
+            try:
+                subprocess.run(command, check=True, env=env)
+                data = staging.read_bytes()
+                if not data.startswith(b"!<arch>\n") or b"winsqlite3.dll" not in data or b"sqlite3_open_v2" not in data:
+                    raise ValueError("output is not the expected SQLite import archive")
+            except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+                errors.append(f"{name}: {exc}")
+                print(f"{name} failed; trying the next available generator")
+                continue
+            staging.replace(out_a)
+            return name
+    raise SystemExit(
+        "Unable to generate SQLite import library: "
+        + ("; ".join(errors) if errors else "no supported import-library generator found")
+    )
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -75,37 +137,12 @@ def main() -> None:
         encoding="ascii",
     )
     out_a = OUT_DIR / "libwinsqlite3.a"
-    dlltool = find_dlltool()
-    assembler = dlltool.with_name("as.exe")
-    if not assembler.is_file():
-        raise SystemExit("as.exe not found beside rustup dlltool.exe")
-    # dlltool spawns GNU as; explicit sibling, not a runner PATH guess.
-    env = os.environ.copy()
-    env["PATH"] = str(assembler.parent) + os.pathsep + env.get("PATH", "")
-    subprocess.run(
-        [
-            str(dlltool),
-            "--as",
-            str(assembler),
-            "-m",
-            "i386:x86-64",
-            "-d",
-            str(def_path),
-            "-D",
-            "winsqlite3.dll",
-            "-l",
-            str(out_a),
-        ],
-        check=True,
-        env=env,
-    )
+    generator = generate_import_library(def_path, out_a)
     # libsqlite3-sys passes -lsqlite3 on non-bundled Windows GNU builds; the
     # import archive's internal DLL descriptor still names winsqlite3.dll.
-    import shutil
-
     alias_a = OUT_DIR / "libsqlite3.a"
     shutil.copyfile(out_a, alias_a)
-    print(f"wrote {out_a} and {alias_a} ({alias_a.stat().st_size} bytes, {len(names)} exports)")
+    print(f"{generator}: wrote {out_a} and {alias_a} ({alias_a.stat().st_size} bytes, {len(names)} exports)")
 
 
 if __name__ == "__main__":

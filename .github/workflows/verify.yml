@@ -13,6 +13,8 @@ jobs:
         run: |
           rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
           rustup override set stable-x86_64-pc-windows-gnu
+      - name: Import-library generator regression tests
+        run: python scripts/tests/test_build_winsqlite3_import.py
       - name: Generate local system SQLite import library
         run: python scripts/build_winsqlite3_import.py
       - name: Format
