@@ -1,0 +1,30 @@
+name: verify
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Windows GNU Rust
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
+          rustup override set stable-x86_64-pc-windows-gnu
+      - name: Generate local system SQLite import library
+        run: python scripts/build_winsqlite3_import.py
+      - name: Format
+        run: cargo fmt --check
+      - name: Check
+        run: cargo check --locked
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Portable regression tests (dual-volume hardware tests excluded)
+        run: cargo test --locked -- --skip distinct_volumes_reported_for_c_and_e --skip cross_drive_c_to_e_and_e_to_c_isolated
+      - name: Release build and CLI smoke
+        run: |
+          cargo build --locked --release
+          .\target\release\dk.exe --version
+          .\target\release\dk.exe --help
