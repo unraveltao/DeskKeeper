@@ -71,6 +71,51 @@ class ReportTests(unittest.TestCase):
             f.write_bytes(b'{"schema":"deskkeeper-export-v1","schema_version":1,"assets":[],"assets":[]}')
             p=subprocess.run([sys.executable,str(ADAPTER),'--engine',str(ENGINE),str(f)],capture_output=True,timeout=15)
             self.assertNotEqual(p.returncode,0); self.assertEqual(p.stdout,b'')
+    def test_untrusted_engine_never_executes(self):
+        with tempfile.TemporaryDirectory() as t:
+            d=pathlib.Path(t); f=d/'fixture.json'; f.write_text(json.dumps(export([])))
+            marker=d/'executed'; fake=d/'fake-engine'
+            fake.write_text('#!/bin/sh\nprintf x > "'+str(marker)+'"\nprintf "DKR1 0 0 0 0 0 0 0\\n"\n'); fake.chmod(0o700)
+            p=subprocess.run([sys.executable,str(ADAPTER),'--engine',str(fake),str(f)],capture_output=True,timeout=5)
+            self.assertNotEqual(p.returncode,0); self.assertFalse(marker.exists()); self.assertEqual(p.stdout,b'')
+    def test_duplicate_engine_option(self):
+        with tempfile.TemporaryDirectory() as t:
+            f=pathlib.Path(t)/'fixture.json'; f.write_text(json.dumps(export([])))
+            p=subprocess.run([sys.executable,str(ADAPTER),'--engine',str(ENGINE),'--engine',str(ENGINE),str(f)],capture_output=True,timeout=5)
+            self.assertNotEqual(p.returncode,0); self.assertEqual(p.stdout,b'')
+    def test_nonfinite_json_in_ignored_field(self):
+        with tempfile.TemporaryDirectory() as t:
+            f=pathlib.Path(t)/'fixture.json'
+            for value in ('NaN','Infinity','-Infinity','1e999'):
+                with self.subTest(value=value):
+                    f.write_text('{"schema":"deskkeeper-export-v1","schema_version":1,"assets":[],"ignored":'+value+'}')
+                    p=subprocess.run([sys.executable,str(ADAPTER),'--engine',str(ENGINE),str(f)],capture_output=True,timeout=5)
+                    self.assertNotEqual(p.returncode,0); self.assertEqual(p.stdout,b'')
+    def test_fifo_refused_without_waiting(self):
+        if not hasattr(os,'mkfifo'): self.skipTest('Linux only')
+        with tempfile.TemporaryDirectory() as t:
+            f=pathlib.Path(t)/'fifo'; os.mkfifo(f)
+            p=subprocess.run([sys.executable,str(ADAPTER),'--engine',str(ENGINE),str(f)],capture_output=True,timeout=3)
+            self.assertNotEqual(p.returncode,0); self.assertEqual(p.stdout,b'')
+    def test_symlink_export_refused(self):
+        with tempfile.TemporaryDirectory() as t:
+            d=pathlib.Path(t); target=d/'fixture.json'; target.write_text(json.dumps(export([])))
+            link=d/'linked.json'; link.symlink_to(target)
+            p=subprocess.run([sys.executable,str(ADAPTER),'--engine',str(ENGINE),str(link)],capture_output=True,timeout=5)
+            self.assertNotEqual(p.returncode,0); self.assertEqual(p.stdout,b'')
+    def test_actual_kernel_seals_prevent_writes(self):
+        import fcntl
+        fd=os.memfd_create('deskkeeper-test',os.MFD_ALLOW_SEALING)
+        try:
+            os.write(fd,b'fixture'); fcntl.fcntl(fd,getattr(fcntl,'F_ADD_SEALS',1033),0xF)
+            self.assertEqual(fcntl.fcntl(fd,getattr(fcntl,'F_GET_SEALS',1034)) & 0xF, 0xF)
+            with self.assertRaises(OSError):os.write(fd,b'x')
+        finally: os.close(fd)
+    def test_response_invariants(self):
+        from report import parse_engine_output
+        self.assertEqual(parse_engine_output(b'DKR1 1 0 1 0 0 0 0\n',1)['dk_evidence'],1)
+        for response in [b'DKR1 1 0 1 0 1 0 0',b'DKR1 1 0 0 0 0 0 0',b'DKR1 1 1 1 1 0 0 0',b'DKR1 1 0 1 0 0 0 1']:
+            with self.assertRaises(ValueError):parse_engine_output(response,1)
     def test_direct_engine_rejects_invalid_packets(self):
         for data in [b'',b'BAD!',b'DKR1\x00',b'DKR1\x05\x00\x00',b'DKR1'+b'\x00\x01\x00'*100001]:
             with self.subTest(length=len(data)):
