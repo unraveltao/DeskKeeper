@@ -66,7 +66,7 @@ def read_regular(path, maximum):
 def limit_engine_output():
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_RESPONSE, MAX_RESPONSE))
 
-def run_pinned_engine(path, data):
+def run_engine_result(path, data):
     if not path.is_absolute():
         raise ValueError('engine path must be absolute')
     engine = read_regular(path, MAX_ENGINE)
@@ -91,12 +91,18 @@ def run_pinned_engine(path, data):
         # Anonymous temporary output has a kernel-enforced size bound; stderr
         # is discarded rather than accumulated. The child is short-lived.
         with tempfile.TemporaryFile() as output:
-            subprocess.run([f'/proc/self/fd/{fd}'], input=data, stdout=output, stderr=subprocess.DEVNULL,
-                           timeout=10, check=True, pass_fds=(fd,), preexec_fn=limit_engine_output)
+            result = subprocess.run([f'/proc/self/fd/{fd}'], input=data, stdout=output, stderr=subprocess.DEVNULL,
+                                    timeout=10, check=False, pass_fds=(fd,), preexec_fn=limit_engine_output)
             output.seek(0)
-            return output.read(MAX_RESPONSE + 1)
+            return result.returncode, output.read(MAX_RESPONSE + 1)
     finally:
         os.close(fd)
+
+def run_pinned_engine(path, data):
+    code, raw = run_engine_result(path, data)
+    if code != 0:
+        raise ValueError('engine rejected input')
+    return raw
 
 def parse_engine_output(raw, count):
     if len(raw) > MAX_RESPONSE:
@@ -106,7 +112,8 @@ def parse_engine_output(raw, count):
         raise ValueError('invalid engine response')
     total, review, dk, reported, unknown, inactive, launch = values = list(map(int, parts[1:]))
     if (total != count or any(v > count for v in values) or review < total-dk or
-        max(reported, unknown, launch) > review or dk+reported > total):
+        max(reported, unknown, launch) > review or dk+reported > total or dk+launch > total or
+        inactive+review > total+(total-dk)):
         raise ValueError('engine report invariant failed')
     return dict(zip(FIELDS, values))
 

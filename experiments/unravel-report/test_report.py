@@ -1,4 +1,5 @@
 import hashlib, json, os, pathlib, subprocess, sys, tempfile, unittest
+from report import run_engine_result
 
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = pathlib.Path(os.environ['DK_REPORT_ENGINE']).resolve()
@@ -62,9 +63,9 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(json.loads(p.stdout)['counts'],counts)
     def test_maximum_native_records(self):
         data=b'DKR1'+b'\x00\x02\x00'*100000
-        p=subprocess.run([str(ENGINE)],input=data,capture_output=True,timeout=15)
-        self.assertEqual(p.returncode,0,p.stderr)
-        self.assertEqual(p.stdout,b'DKR1 100000 0 100000 0 0 0 0\n')
+        code, raw = run_engine_result(ENGINE, data)
+        self.assertEqual(code,0)
+        self.assertEqual(raw,b'DKR1 100000 0 100000 0 0 0 0\n')
     def test_duplicate_json_key_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=pathlib.Path(tmp)/'duplicate.json'
@@ -78,6 +79,8 @@ class ReportTests(unittest.TestCase):
             fake.write_text('#!/bin/sh\nprintf x > "'+str(marker)+'"\nprintf "DKR1 0 0 0 0 0 0 0\\n"\n'); fake.chmod(0o700)
             p=subprocess.run([sys.executable,str(ADAPTER),'--engine',str(fake),str(f)],capture_output=True,timeout=5)
             self.assertNotEqual(p.returncode,0); self.assertFalse(marker.exists()); self.assertEqual(p.stdout,b'')
+            with self.assertRaises(ValueError):run_engine_result(fake,b'DKR1')
+            self.assertFalse(marker.exists())
     def test_duplicate_engine_option(self):
         with tempfile.TemporaryDirectory() as t:
             f=pathlib.Path(t)/'fixture.json'; f.write_text(json.dumps(export([])))
@@ -114,12 +117,12 @@ class ReportTests(unittest.TestCase):
     def test_response_invariants(self):
         from report import parse_engine_output
         self.assertEqual(parse_engine_output(b'DKR1 1 0 1 0 0 0 0\n',1)['dk_evidence'],1)
-        for response in [b'DKR1 1 0 1 0 1 0 0',b'DKR1 1 0 0 0 0 0 0',b'DKR1 1 1 1 1 0 0 0',b'DKR1 1 0 1 0 0 0 1']:
+        for response in [b'DKR1 1 0 1 0 1 0 0',b'DKR1 1 0 0 0 0 0 0',b'DKR1 1 1 1 1 0 0 0',b'DKR1 1 0 1 0 0 0 1',b'DKR1 1 1 1 0 0 0 1',b'DKR1 1 1 1 0 0 1 0']:
             with self.assertRaises(ValueError):parse_engine_output(response,1)
     def test_direct_engine_rejects_invalid_packets(self):
         for data in [b'',b'BAD!',b'DKR1\x00',b'DKR1\x05\x00\x00',b'DKR1'+b'\x00\x01\x00'*100001]:
             with self.subTest(length=len(data)):
-                p=subprocess.run([str(ENGINE)],input=data,capture_output=True,timeout=15)
-                self.assertNotEqual(p.returncode,0); self.assertEqual(p.stdout,b'')
+                code, raw = run_engine_result(ENGINE, data)
+                self.assertNotEqual(code,0); self.assertEqual(raw,b'')
 
 if __name__=='__main__': unittest.main()
