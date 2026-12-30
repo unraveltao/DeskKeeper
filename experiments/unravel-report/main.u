@@ -1,0 +1,37 @@
+// DeskKeeper B1 read-only reporting core. DKR1 + 0..100000 three-byte records.
+use std::io::Read;
+
+#[unconfined]
+fn main() -> u8 {
+    let mut bytes = Vec::new();
+    // One extra byte detects oversized input rather than silently truncating it.
+    let mut input = std::io::stdin().take(300005);
+    if input.read_to_end(&mut bytes).is_err() { return 2; }
+    let n = bytes.len();
+    if n < 4 || n > 300004 || (n - 4) % 3 != 0 { return 2; }
+    if bytes[0] != 68 || bytes[1] != 75 || bytes[2] != 82 || bytes[3] != 49 { return 2; }
+    let mut total: usize = 0;
+    let mut review: usize = 0;
+    let mut dk: usize = 0;
+    let mut reported: usize = 0;
+    let mut unknown: usize = 0;
+    let mut inactive: usize = 0;
+    let mut launch: usize = 0;
+    let mut i: usize = 4;
+    while i < n {
+        let status = bytes[i];
+        let level = bytes[i + 1];
+        let source = bytes[i + 2];
+        if status > 3 || level > 5 || source > 3 { return 2; }
+        total += 1;
+        if status == 1 || status == 3 || source != 0 || level == 0 || level >= 4 { review += 1; }
+        if source == 0 && level >= 1 && level <= 3 { dk += 1; }
+        if source == 1 || source == 2 || level == 0 { reported += 1; }
+        if status == 3 || level == 5 || source == 3 { unknown += 1; }
+        if status == 2 { inactive += 1; }
+        if level == 4 { launch += 1; }
+        i += 3;
+    }
+    println!("DKR1 {} {} {} {} {} {} {}", total, review, dk, reported, unknown, inactive, launch);
+    0
+}
