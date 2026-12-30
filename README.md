@@ -9,6 +9,10 @@ Windows 本地资产管理与受控迁移 CLI，面向 AI Agent 调用，也可�
 
 ---
 
+**Unravel B1 实验：** [只读导出摘要 CLI](experiments/unravel-report/) · 独立 Linux/WSL 候选，使用已有 JSON 导出，不改 `dk.exe`、数据库或资产。
+
+---
+
 ## 1. 编译与运行环境
 
 ### 构建
